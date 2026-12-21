@@ -476,7 +476,7 @@ Creates the Nginx Proxy Manager configuration and starts the container.
 Before creating the tunnel, open Windows Command Prompt and remove the old SSH host-key entry:
 
 ```cmd
-ssh-keygen -R "[217.216.59.198]:2224"
+ssh-keygen -R "[xx.xx.xx.xx]:2224"
 ```
 
 This removes the outdated entry from:
