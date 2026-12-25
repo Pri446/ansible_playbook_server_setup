@@ -11,7 +11,7 @@ readonly REQUIRED_PACKAGES=(
     sudo
 )
 
-readonly DEFAULT_REPOSITORY_URL="https://github.com/InSol-2021/server-setup-ansible.git"
+readonly DEFAULT_REPOSITORY_URL="https://github.com/base-imis/ansible_playbook_server_setup.git"
 
 error() {
     echo "[ERROR] $*" >&2
