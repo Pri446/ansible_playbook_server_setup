@@ -18,12 +18,12 @@
   vars_prompt:
     - name: pg_version
       prompt: "PostgreSQL major version "
-      default: "14"
+      default: "19"
       private: false
 
     - name: pg_dir
       prompt: "Install directory"
-      default: "/home/imis_user/postgres14"
+      default: "/home/imis_user/postgres19"
       private: false
 
     - name: pg_default_database
@@ -132,7 +132,8 @@
           {{ pg_pause_input | lower in ['yes', 'y', 'true', '1'] }}
         pg_container_name: "postgres{{ pg_version }}"
         pg_network_name: "postgres{{ pg_version }}_backend"
-        pg_postgis_image: "pgrouting/pgrouting:{{ pg_version }}-3.5-4.0"
+        pg_postgis_image: >-
+          pgrouting/pgrouting:{{ '19-3.7-4.0.3' if pg_version == '19' else pg_version ~ '-3.5-4.0' }}
         pg_secret_postgres: "pg{{ pg_version }}_postgres_password"
         pg_secret_admin: "pg{{ pg_version }}_admin_password"
         pg_firewall_marker: "pg{{ pg_version }}_hostport_{{ pg_host_port }}"
@@ -140,7 +141,7 @@
     - name: Validate PostgreSQL inputs
       ansible.builtin.assert:
         that:
-          - pg_version in ['14', '15', '16']
+          - pg_version in ['14', '15', '16', '19']
           - pg_dir.startswith('/')
           - "'postgres' in pg_dir"
           - pg_dir not in ['/', '/home', '/opt', '/var', '/usr', '/root', '/home/imis_user']
@@ -153,6 +154,23 @@
           - pg_admin_password | length > 0
           - pg_postgres_password | length > 0
         fail_msg: "One or more PostgreSQL deployment inputs are invalid."
+
+    - name: Check for a legacy PostgreSQL cluster in the PostgreSQL 19 bind mount
+      when: pg_version == '19'
+      block:
+        - name: Look for a PostgreSQL cluster at the old data path
+          ansible.builtin.stat:
+            path: "{{ pg_dir }}/data/PG_VERSION"
+          register: pg_legacy_cluster
+
+        - name: Require the PostgreSQL 19 data layout
+          ansible.builtin.assert:
+            that:
+              - not pg_legacy_cluster.stat.exists
+            fail_msg: >-
+              {{ pg_dir }}/data contains a cluster in the legacy layout.
+              Use a separate pg_dir for PostgreSQL 19 and migrate the existing cluster with
+              pg_upgrade or pg_dump and pg_restore.
 
   tasks:
     # ------------------------------------------------------------------
