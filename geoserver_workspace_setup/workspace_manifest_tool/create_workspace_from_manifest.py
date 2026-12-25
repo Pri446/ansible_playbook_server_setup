@@ -6,6 +6,7 @@ contains the approved datastore schemas, feature types, layer configuration,
 and complete style bodies.
 """
 
+import argparse
 import copy
 import getpass
 import json
@@ -112,7 +113,7 @@ def prompt_value(label, default="", secret=False, required=True):
     return value
 
 
-def collect_runtime_configuration(manifest):
+def collect_runtime_configuration(manifest, styles_only=False):
     """Ask for deployment-specific values without changing the manifest."""
     target = manifest.get("target", {})
     CONFIG["GEOSERVER_URL"] = prompt_value(
@@ -125,6 +126,9 @@ def collect_runtime_configuration(manifest):
     CONFIG["WORKSPACE"] = prompt_value(
         "Workspace name", target.get("workspace") or CONFIG["WORKSPACE"]
     )
+    if styles_only:
+        return
+
     CONFIG["NAMESPACE_URI"] = prompt_value(
         "Namespace URI (blank derives it from the GeoServer URL)",
         target.get("namespaceUri") or CONFIG["NAMESPACE_URI"] or "",
@@ -348,15 +352,24 @@ def create_feature_type(datastore_name, feature_wrapper):
     print(f"Created layer: {workspace}:{name}")
 
 
-def normalize_style_ref(style):
+def style_reference_name(style):
     if not isinstance(style, dict):
         return style
-    result = {key: value for key, value in style.items() if key != "href"}
-    result["workspace"] = {"name": CONFIG["WORKSPACE"]}
-    return result
+    name = style.get("name")
+    workspace = style.get("workspace")
+    if isinstance(workspace, dict):
+        workspace = workspace.get("name")
+    return f"{workspace}:{name}" if name and workspace and ":" not in name else name
 
 
-def apply_layer_configuration(layer_record):
+def normalize_style_ref(style):
+    name = style_reference_name(style)
+    if name and ":" in name:
+        name = f"{CONFIG['WORKSPACE']}:{name.split(':', 1)[1]}"
+    return {"name": name} if name else style
+
+
+def apply_layer_configuration(layer_record, styles_only=False):
     layer = copy.deepcopy(layer_record.get("layer", {}).get("layer", layer_record.get("layer", {})))
     if not layer:
         return
@@ -364,21 +377,35 @@ def apply_layer_configuration(layer_record):
     name = full_name.split(":", 1)[-1]
     if not name:
         return
+    qualified_name = f"{CONFIG['WORKSPACE']}:{name}"
+    endpoint = f"rest/layers/{quote(qualified_name, safe='')}.json"
+    if styles_only:
+        if not get_json(endpoint, allow_404=True):
+            print(f"Skipped unpublished layer: {qualified_name}")
+            return
+        layer = {key: layer[key] for key in ("defaultStyle", "styles") if key in layer}
+        if not layer:
+            return
     layer.pop("href", None)
-    layer["name"] = CONFIG["WORKSPACE"] + ":" + name
     if isinstance(layer.get("resource"), dict):
         layer["resource"].pop("href", None)
         layer["resource"].pop("store", None)
-    if isinstance(layer.get("defaultStyle"), dict):
+    if layer.get("defaultStyle"):
         layer["defaultStyle"] = normalize_style_ref(layer["defaultStyle"])
     if isinstance(layer.get("styles"), dict):
         styles = layer["styles"].get("style", [])
         styles = [styles] if isinstance(styles, dict) else styles
         layer["styles"] = {"style": [normalize_style_ref(style) for style in styles]}
-    put_json(
-        f"rest/layers/{quote(CONFIG['WORKSPACE'] + ':' + name, safe='')}.json",
-        {"layer": layer},
-    )
+    put_json(endpoint, {"layer": layer})
+    expected = style_reference_name(layer.get("defaultStyle"))
+    if expected:
+        saved = get_json(endpoint).get("layer", {})
+        actual = style_reference_name(saved.get("defaultStyle"))
+        if actual != expected:
+            raise RuntimeError(
+                f"{qualified_name}: expected default style {expected!r}, "
+                f"but GeoServer reports {actual!r}."
+            )
     print(f"Applied layer configuration: {name}")
 
 
@@ -456,21 +483,31 @@ def upload_icons():
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--styles-only", action="store_true",
+        help="Repair styles on already published layers without changing datastore settings.",
+    )
+    args = parser.parse_args()
     manifest_path = Path(prompt_value("Manifest JSON file", CONFIG["MANIFEST_PATH"]))
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    collect_runtime_configuration(manifest)
+    collect_runtime_configuration(manifest, styles_only=args.styles_only)
     initialize_session()
-    ensure_workspace()
-    for datastore in manifest.get("datastores", []):
-        create_datastore(datastore)
-        for feature_type in datastore.get("featureTypes", []):
-            create_feature_type(datastore["name"], feature_type)
+    if args.styles_only:
+        workspace = quote(CONFIG["WORKSPACE"], safe="")
+        get_json(f"rest/workspaces/{workspace}.json")
+    else:
+        ensure_workspace()
+        for datastore in manifest.get("datastores", []):
+            create_datastore(datastore)
+            for feature_type in datastore.get("featureTypes", []):
+                create_feature_type(datastore["name"], feature_type)
     upload_icons()
     create_styles(manifest.get("styles", []))
     create_fallback_styles(manifest.get("styles", []))
     for layer in manifest.get("layers", []):
-        apply_layer_configuration(layer)
-    print("Completed manifest-based workspace creation.")
+        apply_layer_configuration(layer, styles_only=args.styles_only)
+    print("Completed layer style repair." if args.styles_only else "Completed manifest-based workspace creation.")
 
 
 if __name__ == "__main__":
