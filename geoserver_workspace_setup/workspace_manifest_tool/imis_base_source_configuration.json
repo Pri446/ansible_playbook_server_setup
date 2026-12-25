@@ -9406,6 +9406,29 @@
     },
     {
       "listing": {
+        "name": "buildings_layer_functional_use"
+      },
+      "metadata": {
+        "style": {
+          "name": "buildings_layer_functional_use",
+          "workspace": {
+            "name": "imis_base"
+          },
+          "format": "css",
+          "languageVersion": {
+            "version": "1.0.0"
+          },
+          "filename": "buildings_layer_functional_use.css"
+        }
+      },
+      "bodyFormat": "CSS",
+      "body": "/* Base IMIS v1.0.0 */\r\n\r\n/* @title Residential */\r\n[functional_use_id='1'] { fill: #000080; label: [bin]; }\r\n\r\n/* @title Mixed (Residential, Commercial, Office uses) */\r\n[functional_use_id='2'] { fill: #FF0000; label: [bin]; }\r\n\r\n/* @title Educational */\r\n[functional_use_id='3'] { fill: #6495ED; label: [bin]; }\r\n\r\n/* @title Commercial */\r\n[functional_use_id='5'] { fill: #964B00; label: [bin]; }\r\n\r\n/* @title Industrial */\r\n[functional_use_id='6'] { fill: #A020F0; label: [bin]; }\r\n\r\n/* @title Institution */\r\n[functional_use_id = '4'][NOT(functional_use_id is Null)],\r\n[functional_use_id = '8'][NOT(functional_use_id is Null)],\r\n[functional_use_id = '9'][NOT(functional_use_id is Null)],\r\n[functional_use_id = '10'][NOT(functional_use_id is Null)],\r\n[functional_use_id = '11'][NOT(functional_use_id is Null)],\r\n[functional_use_id = '13'][NOT(functional_use_id is Null)] {\r\n    fill: #FFFF00;\r\n    label: [bin];\r\n}\r\n\r\n/* @title Others */\r\n[functional_use_id = '7'][NOT(functional_use_id is Null)],\r\n[functional_use_id = '12'][NOT(functional_use_id is Null)],\r\n[functional_use_id = '14'][NOT(functional_use_id is Null)] {\r\n    fill: #660033;\r\n    label: [bin];\r\n}\r\n\r\n*:fill { stroke: gray; }\r\n\r\n* {\r\n    fill-opacity: 0.4;\r\n    stroke: #000001;\r\n    stroke-width: 0.01;\r\n    stroke-opacity: 0.8;\r\n    stroke-linejoin: bevel;\r\n}",
+      "name": "buildings_layer_functional_use",
+      "format": "CSS",
+      "css": "/* Base IMIS v1.0.0 */\r\n\r\n/* @title Residential */\r\n[functional_use_id='1'] { fill: #000080; label: [bin]; }\r\n\r\n/* @title Mixed (Residential, Commercial, Office uses) */\r\n[functional_use_id='2'] { fill: #FF0000; label: [bin]; }\r\n\r\n/* @title Educational */\r\n[functional_use_id='3'] { fill: #6495ED; label: [bin]; }\r\n\r\n/* @title Commercial */\r\n[functional_use_id='5'] { fill: #964B00; label: [bin]; }\r\n\r\n/* @title Industrial */\r\n[functional_use_id='6'] { fill: #A020F0; label: [bin]; }\r\n\r\n/* @title Institution */\r\n[functional_use_id = '4'][NOT(functional_use_id is Null)],\r\n[functional_use_id = '8'][NOT(functional_use_id is Null)],\r\n[functional_use_id = '9'][NOT(functional_use_id is Null)],\r\n[functional_use_id = '10'][NOT(functional_use_id is Null)],\r\n[functional_use_id = '11'][NOT(functional_use_id is Null)],\r\n[functional_use_id = '13'][NOT(functional_use_id is Null)] {\r\n    fill: #FFFF00;\r\n    label: [bin];\r\n}\r\n\r\n/* @title Others */\r\n[functional_use_id = '7'][NOT(functional_use_id is Null)],\r\n[functional_use_id = '12'][NOT(functional_use_id is Null)],\r\n[functional_use_id = '14'][NOT(functional_use_id is Null)] {\r\n    fill: #660033;\r\n    label: [bin];\r\n}\r\n\r\n*:fill { stroke: gray; }\r\n\r\n* {\r\n    fill-opacity: 0.4;\r\n    stroke: #000001;\r\n    stroke-width: 0.01;\r\n    stroke-opacity: 0.8;\r\n    stroke-linejoin: bevel;\r\n}"
+    },
+    {
+      "listing": {
         "name": "buildings_layer_structure_type"
       },
       "metadata": {

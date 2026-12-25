@@ -7,9 +7,9 @@
   gather_facts: false
 
   vars_prompt:
-    - name: gs_dir
-      prompt: "GeoServer install directory"
-      default: /home/imis_user/geoserver
+    - name: gs_dir_input
+      prompt: "GeoServer install directory (leave blank for the login user's /home/<user>/geoserver)"
+      default: ""
       private: false
 
     - name: gs_printing_setup_input
@@ -17,19 +17,19 @@
       default: "yes"
       private: false
 
-    - name: gs_printing_a4_template_src
-      prompt: "Full path to the A4 printing background template PDF"
-      default: /home/imis_user/ansible_playbook_server_setup/files/geoserver_workspace/pdf/A4_Landscape.pdf
+    - name: gs_printing_a4_template_src_input
+      prompt: "Full path to the A4 printing background template PDF (leave blank for the repository default)"
+      default: ""
       private: false
 
-    - name: gs_printing_a3_template_src
-      prompt: "Full path to the A3 printing background template PDF"
-      default: /home/imis_user/ansible_playbook_server_setup/files/geoserver_workspace/pdf/A3_Landscape.pdf
+    - name: gs_printing_a3_template_src_input
+      prompt: "Full path to the A3 printing background template PDF (leave blank for the repository default)"
+      default: ""
       private: false
 
     - name: gs_version
       prompt: "GeoServer version"
-      default: 2.28.2
+      default: 3.0.2
       private: false
 
     - name: gs_container_name
@@ -74,7 +74,7 @@
 
     - name: gs_extensions
       prompt: "Stable extensions, comma-separated"
-      default: authkey,css,printing,querylayer
+      default: authkey,css,printing,querylayer,kml
       private: false
 
     - name: gs_remove_gt_complex
@@ -164,6 +164,7 @@
       private: false
 
   vars:
+    gs_repo_name: "{{ playbook_dir | dirname | basename }}"
     gs_proxy_network: geoserver_proxy
     # Local-only deployment. Nginx may proxy /geoserver locally, but no public
     # DNS name, public HTTPS endpoint, or Cloudflare endpoint is required.
@@ -183,6 +184,78 @@
       Origin,Accept,X-Requested-With,Content-Type,Access-Control-Request-Method,
       Access-Control-Request-Headers,Authorization
 
+    gs_landscape_logo_and_title: |-
+      - !image
+        url: 'file://${configDir}/templates/logo-imis.png'
+        maxWidth: 80
+        maxHeight: 36
+        spacingAfter: 4
+      - !text
+        fontSize: 14
+        text: 'Title: ${mapTitle}'
+
+    gs_a4_print_page_content: |-
+      marginTop: 40
+      items:
+        - !map
+          width: 700
+          height: 400
+          align: center
+        - !columns
+          absoluteX: 42
+          absoluteY: 97
+          width: 255
+          items:
+            {{ gs_landscape_logo_and_title | indent(6) }}
+        - !columns
+          absoluteX: 325
+          absoluteY: 97
+          width: 255
+          items:
+            - !text
+              condition: description
+              fontSize: 11
+              text: 'Description: ${description}'
+        - !columns
+          absoluteX: 632
+          absoluteY: 97
+          width: 165
+          items:
+            - !text
+              fontSize: 12
+              text: 'Scale 1:${scale}'
+
+    gs_a3_print_page_content: |-
+      marginTop: 40
+      items:
+        - !map
+          width: 700
+          height: 500
+          align: center
+        - !columns
+          absoluteX: 42
+          absoluteY: 99
+          width: 365
+          items:
+            {{ gs_landscape_logo_and_title | indent(6) }}
+        - !columns
+          absoluteX: 441
+          absoluteY: 99
+          width: 390
+          items:
+            - !text
+              condition: description
+              fontSize: 11
+              text: 'Description: ${description}'
+        - !columns
+          absoluteX: 890
+          absoluteY: 99
+          width: 250
+          items:
+            - !text
+              fontSize: 12
+              text: 'Scale 1:${scale}'
+
   pre_tasks:
     - name: Gather facts as the Ansible login user
       ansible.builtin.setup:
@@ -191,6 +264,23 @@
     - name: Record the Ansible login user for editable deployment files
       ansible.builtin.set_fact:
         gs_deploy_user: "{{ ansible_user_id }}"
+      become: false
+
+    - name: Resolve dynamic GeoServer paths from the login user and repository
+      ansible.builtin.set_fact:
+        gs_default_home: "/home/{{ gs_deploy_user }}"
+        gs_dir: >-
+          {{ gs_dir_input | trim
+             if gs_dir_input | trim | length > 0
+             else '/home/' ~ gs_deploy_user ~ '/geoserver' }}
+        gs_printing_a4_template_src: >-
+          {{ gs_printing_a4_template_src_input | trim
+             if gs_printing_a4_template_src_input | trim | length > 0
+             else '/home/' ~ gs_deploy_user ~ '/' ~ gs_repo_name ~ '/files/geoserver_workspace/pdf/A4_Landscape.pdf' }}
+        gs_printing_a3_template_src: >-
+          {{ gs_printing_a3_template_src_input | trim
+             if gs_printing_a3_template_src_input | trim | length > 0
+             else '/home/' ~ gs_deploy_user ~ '/' ~ gs_repo_name ~ '/files/geoserver_workspace/pdf/A3_Landscape.pdf' }}
       become: false
 
     - name: Require a non-root Ansible login user
@@ -400,6 +490,25 @@
             mode: "0750",
           }
 
+    - name: Prepare the patched KML extension for GeoServer 3.0.2
+      when:
+        - gs_version | string == '3.0.2'
+        - gs_install_extensions
+      block:
+        - name: Stage the KML plugin with the upstream namespace fix
+          ansible.builtin.copy:
+            src: "{{ playbook_dir }}/../files/geoserver/geoserver-3.0.2-kml-plugin.zip"
+            dest: "{{ gs_dir }}/additional_libs/geoserver-3.0.2-kml-plugin.zip"
+            owner: "{{ gs_run_uid }}"
+            group: "{{ gs_run_gid }}"
+            mode: "0644"
+            backup: true
+
+        - name: Enable KML in the GeoServer startup extension list
+          ansible.builtin.set_fact:
+            gs_extension_csv: "{{ ((gs_extension_csv.split(',') | reject('equalto', '') | list) + ['kml']) | join(',') }}"
+          when: "'kml' not in gs_extension_csv.split(',')"
+
     - name: Check GeoServer printing configuration source
       ansible.builtin.stat:
         path: "{{ gs_printing_config_src }}"
@@ -455,23 +564,10 @@
                 keywords: 'map,print'
                 creator: 'MapFish'
               mainPage:
-                pageSize: A4
+                pageSize: '842 595'
                 rotation: true
-                backgroundPdf: templates/A4_Landscape.pdf
-                items:
-                  - !text
-                    text: '${mapTitle}'
-                    fontSize: 24
-                    spacingAfter: 20
-                  - !map
-                    spacingAfter: 20
-                    width: 440
-                    height: 483
-                  - !text
-                    font: Helvetica
-                    fontSize: 9
-                    align: right
-                    text: '1:${scale} ${now MM.dd.yyyy}'
+                backgroundPdf: '${configDir}/templates/A4_Landscape.pdf'
+                {{ gs_a4_print_page_content | indent(6) }}
 
             A3 Landscape:
               metaData:
@@ -481,26 +577,10 @@
                 keywords: 'map,print'
                 creator: 'MapFish'
               mainPage:
-                pageSize: A3
+                pageSize: '1191 842'
                 rotation: true
-                backgroundPdf: templates/A3_Landscape.pdf
-                items:
-                  - !text
-                    text: '${mapTitle}'
-                    fontSize: 24
-                    spacingAfter: 20
-                  - !map
-                    spacingAfter: 20
-                    width: 700
-                    height: 500
-                  - !text
-                    text: '${comment}'
-                    spacingAfter: 20
-                  - !text
-                    font: Helvetica
-                    fontSize: 9
-                    align: right
-                    text: '1:${scale} ${now MM.dd.yyyy}'
+                backgroundPdf: '${configDir}/templates/A3_Landscape.pdf'
+                {{ gs_a3_print_page_content | indent(6) }}
       when:
         - gs_install_extensions
         - "'printing' in gs_extension_csv.split(',')"
@@ -571,6 +651,17 @@
         - gs_install_extensions
         - "'printing' in gs_extension_csv.split(',')"
 
+    - name: Install the IMIS logo alongside the printing backgrounds
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../geoserver_workspace/img/logo-imis.png"
+        dest: "{{ gs_dir }}/geoserver_data/printing/templates/logo-imis.png"
+        owner: "{{ gs_run_uid }}"
+        group: "{{ gs_run_gid }}"
+        mode: "0640"
+      when:
+        - gs_install_extensions
+        - "'printing' in gs_extension_csv.split(',')"
+
     - name: Require GeoServer printing configuration source
       ansible.builtin.assert:
         that:
@@ -580,6 +671,148 @@
           Could not find the GeoServer printing template at
           {{ gs_printing_config_src }}. Set printing setup to yes or create
           config.yml at that path.
+      when:
+        - gs_install_extensions
+        - "'printing' in gs_extension_csv.split(',')"
+
+    - name: Resolve existing print background paths from the MapFish configuration directory
+      ansible.builtin.replace:
+        path: "{{ gs_printing_config_src }}"
+        regexp: '^(\s*backgroundPdf:\s*)templates/(A[34]_Landscape\.pdf)[ \t]*$'
+        replace: "\\g<1>'${configDir}/templates/\\g<2>'"
+        backup: true
+      when:
+        - gs_install_extensions
+        - "'printing' in gs_extension_csv.split(',')"
+
+    - name: Set landscape page dimensions for the repository print templates
+      ansible.builtin.replace:
+        path: "{{ gs_printing_config_src }}"
+        regexp: >-
+          ^([ \t]*pageSize:[ \t]*){{ item.paper }}(?=[ \t]*\n[ \t]*(?:rotation:[^\n]*\n[ \t]*)?backgroundPdf:[ \t]*'\$\{configDir\}/templates/{{ item.paper }}_Landscape\.pdf')
+        replace: "\\g<1>'{{ item.size }}'"
+        backup: true
+      loop:
+        - { paper: A4, size: "842 595" }
+        - { paper: A3, size: "1191 842" }
+      when:
+        - gs_install_extensions
+        - "'printing' in gs_extension_csv.split(',')"
+
+    - name: Place the title, description and scale in the stock A4 footer
+      ansible.builtin.replace:
+        path: "{{ gs_printing_config_src }}"
+        after: '(?m:^ {2}A4 Landscape:[ \t]*\n)'
+        before: '(?m:^ {2}[^ \t\n][^\n]*:[ \t]*$)'
+        regexp: >-
+          (?x)
+          (^\x20{4}mainPage:\n
+          \x20{6}pageSize:[^\n]+\n
+          (?:\x20{6}rotation:[^\n]+\n)?
+          \x20{6}backgroundPdf:\x20'\$\{configDir\}/templates/A4_Landscape\.pdf'\n)
+          \x20{6}items:\n
+          \x20{8}-\x20!text\n
+          \x20{10}text:\x20'\$\{mapTitle\}'\n
+          \x20{10}fontSize:\x2024\n
+          \x20{10}spacingAfter:\x2020\n
+          \x20{8}-\x20!map\n
+          \x20{10}spacingAfter:\x2020\n
+          \x20{10}width:\x20(?:440|700)\n
+          \x20{10}height:\x20(?:483|400)\n
+          \x20{8}-\x20!text\n
+          \x20{10}font:\x20Helvetica\n
+          \x20{10}fontSize:\x209\n
+          \x20{10}align:\x20right\n
+          \x20{10}text:\x20'1:\$\{scale\}\x20\$\{now\x20MM\.dd\.yyyy\}'$
+        replace: "\\g<1>{{ gs_a4_print_page_content | indent(6, true) }}"
+        backup: true
+      when:
+        - gs_install_extensions
+        - "'printing' in gs_extension_csv.split(',')"
+
+    - name: Place the title, description and scale in the stock A3 footer
+      ansible.builtin.replace:
+        path: "{{ gs_printing_config_src }}"
+        regexp: >-
+          (?x)
+          (^\x20{2}A3\x20Landscape:[ \t]*\n
+          (?:\x20{4}(?!mainPage:)[^\n]*\n)*
+          \x20{4}mainPage:\n
+          \x20{6}pageSize:[^\n]+\n
+          (?:\x20{6}rotation:[^\n]+\n)?
+          \x20{6}backgroundPdf:\x20'\$\{configDir\}/templates/A3_Landscape\.pdf'\n)
+          \x20{6}items:\n
+          \x20{8}-\x20!text\n
+          \x20{10}text:\x20'\$\{mapTitle\}'\n
+          \x20{10}fontSize:\x2024\n
+          \x20{10}spacingAfter:\x2020\n
+          \x20{8}-\x20!map\n
+          \x20{10}spacingAfter:\x2020\n
+          \x20{10}width:\x20700\n
+          \x20{10}height:\x20500\n
+          \x20{8}-\x20!text\n
+          \x20{10}text:\x20'\$\{comment\}'\n
+          \x20{10}spacingAfter:\x2020\n
+          \x20{8}-\x20!text\n
+          \x20{10}font:\x20Helvetica\n
+          \x20{10}fontSize:\x209\n
+          \x20{10}align:\x20right\n
+          \x20{10}text:\x20'1:\$\{scale\}\x20\$\{now\x20MM\.dd\.yyyy\}'$
+        replace: "\\g<1>{{ gs_a3_print_page_content | indent(6, true) }}"
+        backup: true
+      when:
+        - gs_install_extensions
+        - "'printing' in gs_extension_csv.split(',')"
+
+    - name: Stack the logo above the title in existing Landscape footers
+      ansible.builtin.replace:
+        path: "{{ gs_printing_config_src }}"
+        after: '(?m:^ {2}{{ item.paper }} Landscape:[ \t]*\n)'
+        regexp: >-
+          (?x)
+          (^\x20{8}-\x20!columns\n
+          \x20{10}absoluteX:\x2042\n
+          \x20{10}absoluteY:\x20{{ item.y }}\n)
+          (?:
+            \x20{10}width:\x20{{ item.width }}\n
+            |
+            \x20{10}width:\x20{{ item.logo_width }}\n
+            \x20{10}items:\n
+            \x20{12}-\x20!image\n
+            \x20{14}url:\x20'file://\$\{configDir\}/templates/logo-imis\.png'\n
+            \x20{14}maxWidth:\x20\d+\n
+            \x20{14}maxHeight:\x20\d+\n
+            \x20{8}-\x20!columns\n
+            \x20{10}absoluteX:\x20{{ item.title_x }}\n
+            \x20{10}absoluteY:\x20{{ item.y }}\n
+            \x20{10}width:\x20{{ item.title_width }}\n
+          )
+          \x20{10}items:\n
+          \x20{12}-\x20!text\n
+          \x20{14}fontSize:\x2014\n
+          \x20{14}text:\x20'Title:\x20\$\{mapTitle\}'$
+        replace: |-
+          \g<1>          width: {{ item.width }}
+                    items:
+                      {{ gs_landscape_logo_and_title | indent(12) }}
+        backup: true
+      loop:
+        - {
+            paper: A4,
+            y: 97,
+            width: 255,
+            logo_width: 74,
+            title_x: 124,
+            title_width: 175,
+          }
+        - {
+            paper: A3,
+            y: 99,
+            width: 365,
+            logo_width: 90,
+            title_x: 145,
+            title_width: 260,
+          }
       when:
         - gs_install_extensions
         - "'printing' in gs_extension_csv.split(',')"
@@ -1185,6 +1418,203 @@
           ansible.builtin.fail:
             msg: "GeoServer did not become healthy. Review the container logs displayed above."
 
+    - name: Verify the patched KML encoder is installed in GeoServer 3.0.2
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - "{{ gs_container_name }}"
+          - sh
+          - -ec
+          - |
+            cd "$CATALINA_HOME/webapps/geoserver/WEB-INF/lib"
+            test ! -e javaapiforkml-3.0.11.jar
+            printf '%s\n' '15bed1e178024d8c6e2f4a819f65a356b2b40c560a133dd64782348f7699dd74  javaapiforkml-3.0.13.jar' | sha256sum --check
+      changed_when: false
+      when:
+        - gs_version | string == '3.0.2'
+        - gs_install_extensions
+
+    # The AuthKey filter must exist before the OGC chain references it and
+    # before the restart below; filters persist in security/filter/authkey.
+    - name: Check whether the GeoServer AuthKey filter already exists
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ gs_host_port }}/geoserver/rest/security/authfilters/authkey"
+        method: GET
+        user: "{{ gs_admin_user }}"
+        password: "{{ gs_admin_password }}"
+        force_basic_auth: true
+        headers:
+          Accept: application/json
+        status_code: [200, 404]
+        return_content: false
+      register: gs_authkey_filter_check
+      no_log: true
+      when: gs_security_setup
+
+    - name: Display AuthKey filter existence status
+      ansible.builtin.debug:
+        msg: >-
+          GeoServer AuthKey filter existence check returned HTTP
+          {{ gs_authkey_filter_check.status | default('unknown') }}.
+          The filter will be created only when this status is 404.
+      when: gs_security_setup
+
+    - name: Create the GeoServer AuthKey filter if absent
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ gs_host_port }}/geoserver/rest/security/authfilters"
+        method: POST
+        user: "{{ gs_admin_user }}"
+        password: "{{ gs_admin_password }}"
+        force_basic_auth: true
+        body_format: json
+        body:
+          org.geoserver.security.AuthenticationKeyFilterConfig:
+            name: authkey
+            className: org.geoserver.security.GeoServerAuthenticationKeyFilter
+            authKeyParamName: "{{ gs_authkey_parameter }}"
+            authKeyMapperName: userPropertyMapper
+            userGroupServiceName: default
+            allowMapperKeysAutoSync: true
+            allowChallengeAnonymousSessions: false
+        status_code: [200, 201, 409]
+        return_content: true
+      register: gs_authkey_create_result
+      failed_when: false
+      no_log: true
+      when:
+        - gs_security_setup
+        - gs_authkey_filter_check.status | default(0) | int == 404
+
+    - name: Require the GeoServer AuthKey filter creation to succeed
+      ansible.builtin.assert:
+        that:
+          - gs_authkey_create_result.status | default(0) | int in [200, 201, 409]
+        fail_msg: >-
+          AuthKey filter creation returned HTTP
+          {{ gs_authkey_create_result.status | default('unknown') }}.
+          Response: {{ gs_authkey_create_result.content | default(gs_authkey_create_result.msg | default('no body'), true) }}
+      when:
+        - gs_security_setup
+        - gs_authkey_filter_check.status | default(0) | int == 404
+
+    - name: Update the GeoServer AuthKey filter
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ gs_host_port }}/geoserver/rest/security/authfilters/authkey"
+        method: PUT
+        user: "{{ gs_admin_user }}"
+        password: "{{ gs_admin_password }}"
+        force_basic_auth: true
+        body_format: json
+        body:
+          org.geoserver.security.AuthenticationKeyFilterConfig:
+            name: authkey
+            className: org.geoserver.security.GeoServerAuthenticationKeyFilter
+            authKeyParamName: "{{ gs_authkey_parameter }}"
+            authKeyMapperName: userPropertyMapper
+            userGroupServiceName: default
+            allowMapperKeysAutoSync: true
+            allowChallengeAnonymousSessions: false
+        status_code: [200, 201]
+        return_content: false
+      no_log: true
+      when: gs_security_setup
+
+    - name: Reload GeoServer after creating or updating the AuthKey filter
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ gs_host_port }}/geoserver/rest/reload"
+        method: POST
+        user: "{{ gs_admin_user }}"
+        password: "{{ gs_admin_password }}"
+        force_basic_auth: true
+        status_code: [200, 201]
+        return_content: false
+      no_log: true
+      when: gs_security_setup
+
+    - name: Verify the AuthKey filter is available before creating the OGC chain
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ gs_host_port }}/geoserver/rest/security/authfilters/authkey"
+        method: GET
+        user: "{{ gs_admin_user }}"
+        password: "{{ gs_admin_password }}"
+        force_basic_auth: true
+        headers:
+          Accept: application/json
+        status_code: [200]
+        return_content: false
+      no_log: true
+      when: gs_security_setup
+
+    # The chain is inserted and the container restarted BEFORE the service
+    # user is created: the image's startup script rewrites users.xml on
+    # every start, which would otherwise remove the service user.
+    # GeoServer 3.0.x exposes no filter-chain REST endpoint, so the protected
+    # OGC chain is written directly into security/config.xml and loaded by a
+    # container restart.
+    - name: Check whether the protected OGC filter chain already exists
+      ansible.builtin.command:
+        argv:
+          - grep
+          - -Fq
+          - 'name="ogc"'
+          - "{{ gs_dir }}/geoserver_data/security/config.xml"
+      register: gs_ogc_chain_present
+      changed_when: false
+      failed_when: gs_ogc_chain_present.rc not in [0, 1]
+      when: gs_security_setup
+
+    - name: Insert the protected OGC filter chain above default
+      ansible.builtin.replace:
+        path: "{{ gs_dir }}/geoserver_data/security/config.xml"
+        regexp: '^(\s*)(<filters name="default" )'
+        replace: >-
+          \1<filters name="ogc" class="org.geoserver.security.ServiceLoginFilterChain" interceptorName="interceptor" exceptionTranslationName="exception" path="/ows,/ows/**,/wms,/wms/**,/wfs,/wfs/**,/*/ows,/*/ows/**,/*/wms,/*/wms/**,/*/wfs,/*/wfs/**" disabled="false" allowSessionCreation="false" ssl="false" matchHTTPMethod="false">\n\1  <filter>authkey</filter>\n\1</filters>\n\1\2
+        backup: true
+      register: gs_ogc_chain_inserted
+      when:
+        - gs_security_setup
+        - gs_ogc_chain_present.rc == 1
+
+    - name: Verify the OGC chain sits before default in config.xml
+      ansible.builtin.shell: |
+        set -euo pipefail
+        f={{ (gs_dir + '/geoserver_data/security/config.xml') | quote }}
+        ogc=$(grep -n 'filters name="ogc"' "$f" | head -1 | cut -d: -f1)
+        def=$(grep -n 'filters name="default"' "$f" | head -1 | cut -d: -f1)
+        test -n "$ogc" -a -n "$def" -a "$ogc" -lt "$def"
+      args:
+        executable: /bin/bash
+      changed_when: false
+      when: gs_security_setup
+
+    - name: Restart GeoServer to load the security filter chain
+      ansible.builtin.command:
+        argv:
+          - docker
+          - restart
+          - "{{ gs_container_name }}"
+      when:
+        - gs_security_setup
+        - gs_ogc_chain_inserted is changed
+
+    - name: Wait for GeoServer to become healthy after the filter-chain change
+      ansible.builtin.command:
+        argv:
+          - docker
+          - inspect
+          - -f
+          - "{% raw %}{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}{% endraw %}"
+          - "{{ gs_container_name }}"
+      register: gs_chain_health
+      changed_when: false
+      retries: 60
+      delay: 5
+      until: gs_chain_health.stdout | trim == 'healthy'
+      when:
+        - gs_security_setup
+        - gs_ogc_chain_inserted is changed
+
     - name: Create GeoServer service role
       ansible.builtin.uri:
         url: "http://127.0.0.1:{{ gs_host_port }}/geoserver/rest/security/roles/role/{{ gs_service_role }}"
@@ -1349,15 +1779,57 @@
       no_log: true
 
     - name: Insert the stable AuthKey property when it is missing
-      ansible.builtin.replace:
-        path: "{{ gs_dir }}/geoserver_data/security/usergroup/default/users.xml"
-        regexp: '(?s)(<user[^>]*name="{{ gs_service_user }}"[^>]*>.*?)(</user>)'
-        replace: '\g<1>\n        <property name="UUID">{{ gs_service_authkey_value }}</property>\n    \g<2>'
-        backup: true
+      ansible.builtin.shell: |
+        set -euo pipefail
+        cp -a "$GS_USERS_XML" "$GS_USERS_XML.bak-ansible"
+        python3 - <<'PY'
+        import os, sys
+        import xml.etree.ElementTree as ET
+
+        path = os.environ["GS_USERS_XML"]
+        user = os.environ["GS_SVC_USER"]
+        key = os.environ["GS_SVC_KEY"]
+
+        tree = ET.parse(path)
+        root = tree.getroot()
+        ns = root.tag[1:root.tag.index("}")] if root.tag.startswith("{") else ""
+        if ns:
+            ET.register_namespace("", ns)
+        q = lambda t: ("{" + ns + "}" + t) if ns else t
+
+        target = None
+        for u in root.iter(q("user")):
+            if u.get("name") == user:
+                target = u
+        if target is None:
+            sys.exit("service user not found in users.xml")
+
+        prop = None
+        for p in target.findall(q("property")):
+            if p.get("name") == "UUID":
+                prop = p
+        if prop is None:
+            prop = ET.SubElement(target, q("property"))
+            prop.set("name", "UUID")
+        if prop.text == key:
+            sys.exit(0)
+        prop.text = key
+        ET.indent(tree)
+        tree.write(path, encoding="UTF-8", xml_declaration=True)
+        print("CHANGED")
+        PY
+      args:
+        executable: /bin/bash
+      environment:
+        GS_USERS_XML: "{{ gs_dir }}/geoserver_data/security/usergroup/default/users.xml"
+        GS_SVC_USER: "{{ gs_service_user }}"
+        GS_SVC_KEY: "{{ gs_service_authkey_value }}"
+      register: gs_authkey_insert
+      changed_when: "'CHANGED' in gs_authkey_insert.stdout"
+      no_log: true
       when:
         - gs_security_setup
         - gs_existing_authkey_value | default('') | trim | length == 0
-      no_log: true
 
     - name: Reload GeoServer after persisting the service-user AuthKey
       ansible.builtin.uri:
@@ -1491,210 +1963,6 @@
           wfs.*={{ gs_service_role }}
       when: gs_security_setup
 
-    - name: Check whether the GeoServer AuthKey filter already exists
-      ansible.builtin.uri:
-        url: "http://127.0.0.1:{{ gs_host_port }}/geoserver/rest/security/authfilters/authkey"
-        method: GET
-        user: "{{ gs_admin_user }}"
-        password: "{{ gs_admin_password }}"
-        force_basic_auth: true
-        headers:
-          Accept: application/json
-        status_code: [200, 404]
-        return_content: false
-      register: gs_authkey_filter_check
-      no_log: true
-      when: gs_security_setup
-
-    - name: Display AuthKey filter existence status
-      ansible.builtin.debug:
-        msg: >-
-          GeoServer AuthKey filter existence check returned HTTP
-          {{ gs_authkey_filter_check.status | default('unknown') }}.
-          The filter will be created only when this status is 404.
-      when: gs_security_setup
-
-    - name: Create the GeoServer AuthKey filter if absent
-      ansible.builtin.uri:
-        url: "http://127.0.0.1:{{ gs_host_port }}/geoserver/rest/security/authfilters"
-        method: POST
-        user: "{{ gs_admin_user }}"
-        password: "{{ gs_admin_password }}"
-        force_basic_auth: true
-        body_format: json
-        body:
-          org.geoserver.security.AuthenticationKeyFilterConfig:
-            name: authkey
-            className: org.geoserver.security.GeoServerAuthenticationKeyFilter
-            authKeyParamName: "{{ gs_authkey_parameter }}"
-            authKeyMapperName: userPropertyMapper
-            userGroupServiceName: default
-            allowMapperKeysAutoSync: true
-            allowChallengeAnonymousSessions: false
-        status_code: [200, 201, 409]
-        return_content: false
-      no_log: true
-      when:
-        - gs_security_setup
-        - gs_authkey_filter_check.status | default(0) | int == 404
-
-    - name: Update the GeoServer AuthKey filter
-      ansible.builtin.uri:
-        url: "http://127.0.0.1:{{ gs_host_port }}/geoserver/rest/security/authfilters/authkey"
-        method: PUT
-        user: "{{ gs_admin_user }}"
-        password: "{{ gs_admin_password }}"
-        force_basic_auth: true
-        body_format: json
-        body:
-          org.geoserver.security.AuthenticationKeyFilterConfig:
-            name: authkey
-            className: org.geoserver.security.GeoServerAuthenticationKeyFilter
-            authKeyParamName: "{{ gs_authkey_parameter }}"
-            authKeyMapperName: userPropertyMapper
-            userGroupServiceName: default
-            allowMapperKeysAutoSync: true
-            allowChallengeAnonymousSessions: false
-        status_code: [200, 201, 404]
-        return_content: false
-      no_log: true
-      when: gs_security_setup
-
-    - name: Check whether the protected OGC filter chain already exists
-      ansible.builtin.uri:
-        url: "http://127.0.0.1:{{ gs_host_port }}/geoserver/rest/security/filterChains/ogc"
-        method: GET
-        user: "{{ gs_admin_user }}"
-        password: "{{ gs_admin_password }}"
-        force_basic_auth: true
-        headers:
-          Accept: application/xml
-        status_code: [200, 404]
-        return_content: false
-      register: gs_ogc_chain_check
-      no_log: true
-      when: gs_security_setup
-
-    - name: Display OGC filter-chain existence status
-      ansible.builtin.debug:
-        msg: >-
-          GeoServer OGC filter-chain existence check returned HTTP
-          {{ gs_ogc_chain_check.status | default('unknown') }}.
-          The filter chain will be created only when this status is 404.
-      when: gs_security_setup
-
-    - name: Create the protected OGC filter chain if absent
-      ansible.builtin.uri:
-        url: "http://127.0.0.1:{{ gs_host_port }}/geoserver/rest/security/filterChains"
-        method: POST
-        user: "{{ gs_admin_user }}"
-        password: "{{ gs_admin_password }}"
-        force_basic_auth: true
-        body_format: raw
-        headers:
-          Content-Type: application/xml
-          Accept: application/xml
-        body: |
-          <filterChain>
-            <name>ogc</name>
-            <className>org.geoserver.security.ServiceLoginFilterChain</className>
-            <patterns>
-              <string>/ows</string>
-              <string>/ows/**</string>
-              <string>/wms</string>
-              <string>/wms/**</string>
-              <string>/wfs</string>
-              <string>/wfs/**</string>
-            </patterns>
-            <filters>
-              <string>authkey</string>
-            </filters>
-            <disabled>false</disabled>
-            <allowSessionCreation>false</allowSessionCreation>
-            <requireSSL>false</requireSSL>
-            <matchHTTPMethod>false</matchHTTPMethod>
-            <position>0</position>
-          </filterChain>
-        status_code: [200, 201, 409]
-        return_content: false
-      register: gs_ogc_chain_create_result
-      failed_when: false
-      no_log: true
-      when:
-        - gs_security_setup
-        - gs_ogc_chain_check.status | default(0) | int == 404
-
-    - name: Require protected OGC filter chain request to succeed
-      ansible.builtin.assert:
-        that:
-          - gs_ogc_chain_create_result.status | default(0) | int in [200, 201, 409]
-        fail_msg: >-
-          GeoServer OGC filter-chain creation returned HTTP
-          {{ gs_ogc_chain_create_result.status | default('unknown') }}.
-          Verify the administrator credentials and AuthKey extension.
-      when:
-        - gs_security_setup
-        - gs_ogc_chain_check.status | default(0) | int == 404
-
-    - name: Configure the protected OGC filter chain above default
-      ansible.builtin.uri:
-        url: "http://127.0.0.1:{{ gs_host_port }}/geoserver/rest/security/filterChains/ogc"
-        method: PUT
-        user: "{{ gs_admin_user }}"
-        password: "{{ gs_admin_password }}"
-        force_basic_auth: true
-        body_format: raw
-        headers:
-          Content-Type: application/xml
-          Accept: application/xml
-        body: |
-          <filterChain>
-            <name>ogc</name>
-            <className>org.geoserver.security.ServiceLoginFilterChain</className>
-            <patterns>
-              <string>/ows</string>
-              <string>/ows/**</string>
-              <string>/wms</string>
-              <string>/wms/**</string>
-              <string>/wfs</string>
-              <string>/wfs/**</string>
-            </patterns>
-            <filters>
-              <string>authkey</string>
-            </filters>
-            <disabled>false</disabled>
-            <allowSessionCreation>false</allowSessionCreation>
-            <requireSSL>false</requireSSL>
-            <matchHTTPMethod>false</matchHTTPMethod>
-            <position>0</position>
-          </filterChain>
-        status_code: [200]
-        return_content: false
-      no_log: true
-      when: gs_security_setup
-
-    - name: Put the protected OGC filter chain before default
-      ansible.builtin.uri:
-        url: "http://127.0.0.1:{{ gs_host_port }}/geoserver/rest/security/filterchain/order"
-        method: PUT
-        user: "{{ gs_admin_user }}"
-        password: "{{ gs_admin_password }}"
-        force_basic_auth: true
-        body_format: json
-        body:
-          order:
-            - ogc
-            - web
-            - webLogin
-            - webLogout
-            - rest
-            - gwc
-            - default
-        status_code: [200]
-        return_content: false
-      no_log: true
-      when: gs_security_setup
-
     - name: Reload GeoServer security configuration
       ansible.builtin.uri:
         url: "http://127.0.0.1:{{ gs_host_port }}/geoserver/rest/reload"
@@ -1772,8 +2040,20 @@
             allowMapperKeysAutoSync: false
             allowChallengeAnonymousSessions: false
         status_code: [200, 201]
-        return_content: false
+        return_content: true
+      register: gs_authkey_finalize_result
+      failed_when: false
       no_log: true
+      when: gs_security_setup
+
+    - name: Require AuthKey synchronization finalization to succeed
+      ansible.builtin.assert:
+        that:
+          - gs_authkey_finalize_result.status | default(0) | int in [200, 201]
+        fail_msg: >-
+          AuthKey filter finalization returned HTTP
+          {{ gs_authkey_finalize_result.status | default('unknown') }}.
+          Response: {{ gs_authkey_finalize_result.content | default(gs_authkey_finalize_result.msg | default('no body'), true) }}
       when: gs_security_setup
 
     - name: Reload GeoServer after final AuthKey synchronization
